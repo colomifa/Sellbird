@@ -54,6 +54,23 @@ def host_ok(value):
     return bool(host and "," not in host and (host in ALLOWED if ALLOWED else host.endswith(".up.railway.app")))
 
 
+def origin_ok(value, host):
+    try:
+        parsed = urlsplit(value)
+        return (
+            parsed.scheme.lower() == "https"
+            and (parsed.hostname or "").lower() == host
+            and parsed.port in (None, 443)
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+        )
+    except ValueError:
+        return False
+
+
 class HostedGate:
     def __init__(self, app, dashboard):
         self.app, self.dashboard = app, dashboard
@@ -100,7 +117,7 @@ class HostedGate:
             return await self.reply(send, 200, LOGIN.replace("{error}", "").encode())
         if path == "/_login" and method == "POST":
             origin = headers.get("origin", [""])[0].lower()
-            if origin != "https://" + host:
+            if not origin_ok(origin, host):
                 return await self.reply(send, 403, b"Invalid origin")
             ip = (scope.get("client") or ("unknown",))[0]
             count, start = FAILURES.get(ip, (0, time.monotonic()))
@@ -128,10 +145,9 @@ class HostedGate:
             return await send({"type": "http.response.body", "body": b""})
 
         origin = headers.get("origin", [""])[0].lower()
-        expected = "https://" + host
-        if origin and origin != expected:
+        if origin and not origin_ok(origin, host):
             return await self.reply(send, 403, b"Cross-origin request refused")
-        if method in ("POST", "PUT", "PATCH", "DELETE") and origin != expected:
+        if method in ("POST", "PUT", "PATCH", "DELETE") and not origin_ok(origin, host):
             return await self.reply(send, 403, b"Missing or invalid request origin")
         if not valid_session(get_cookie(headers)):
             if method in ("GET", "HEAD") and path == "/":
