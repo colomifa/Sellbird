@@ -169,7 +169,10 @@ class HostedGate:
             except (ValueError, UnicodeDecodeError):
                 supplied = ""
             origin = headers.get("origin", [""])[0].strip().lower()
-            if (origin and origin != "null" and not origin_ok(origin, host)) or not valid_csrf(csrf):
+            csrf_valid = valid_csrf(csrf)
+            origin_valid = not origin or origin == "null" or origin_ok(origin, host)
+            if not origin_valid or not csrf_valid:
+                print("Rejected login request: " + repr({"origin_present": bool(origin), "origin_null": origin == "null", "origin_valid": origin_valid, "csrf_present": bool(csrf), "csrf_length": len(csrf), "csrf_valid": csrf_valid, "form_keys": sorted(form.keys())}), flush=True)
                 return await self.reply(send, 403, b"Invalid login request")
             if not hmac.compare_digest(supplied.encode(), PASSWORD.encode()):
                 FAILURES[ip] = (count + 1, start)
