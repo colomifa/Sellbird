@@ -8,7 +8,7 @@ ENV PYTHONUNBUFFERED=1 \
     SELLBIRD_HOME=/data \
     CLAUDE_CONFIG_DIR=/data/.claude
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git bash \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git bash libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt
 RUN git clone --filter=blob:none https://github.com/ethanplusai/sellbird.git /opt/sellbird \
