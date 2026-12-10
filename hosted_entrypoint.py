@@ -51,7 +51,7 @@ def get_cookie(headers):
 
 def host_ok(value):
     host = value.lower().split(":", 1)[0].strip("[]")
-    return bool(host and "," not in host and (host in ALLOWED or host.endswith(".up.railway.app")))
+    return bool(host and "," not in host and (host in ALLOWED if ALLOWED else host.endswith(".up.railway.app")))
 
 
 class HostedGate:
@@ -90,10 +90,11 @@ class HostedGate:
             return
         headers = get_headers(scope)
         method, path = scope.get("method", "GET").upper(), scope.get("path", "")
-        host = headers.get("host", [""])[0].lower()
+        host_header = headers.get("host", [""])[0].lower()
+        host = host_header.split(":", 1)[0].strip("[]")
         if path == "/healthz" and method in ("GET", "HEAD"):
             return await self.reply(send, 200, b"ok", content_type=b"text/plain")
-        if not host_ok(host):
+        if not host_ok(host_header):
             return await self.reply(send, 400, b"Invalid host")
         if path == "/_login" and method == "GET":
             return await self.reply(send, 200, LOGIN.replace("{error}", "").encode())
