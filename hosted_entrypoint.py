@@ -58,15 +58,31 @@ def origin_ok(value, host):
     try:
         parsed = urlsplit(value)
         return (
-            parsed.scheme.lower() == "https"
+            parsed.scheme.lower() in ("https", "http")
             and (parsed.hostname or "").lower() == host
-            and parsed.port in (None, 443)
+            and parsed.port in (None, 443 if parsed.scheme.lower() == "https" else 80)
             and parsed.username is None
             and parsed.password is None
             and parsed.path in ("", "/")
             and not parsed.query
             and not parsed.fragment
         )
+    except ValueError:
+        return False
+
+
+def request_origin_ok(headers, host):
+    origin = headers.get("origin", [""])[0].strip()
+    if origin and origin.lower() != "null":
+        return origin_ok(origin, host)
+    referer = headers.get("referer", [""])[0].strip()
+    if not referer:
+        return False
+    try:
+        parsed = urlsplit(referer)
+        return (parsed.scheme.lower() in ("https", "http")
+                and (parsed.hostname or "").lower() == host
+                and parsed.port in (None, 443 if parsed.scheme.lower() == "https" else 80))
     except ValueError:
         return False
 
@@ -117,7 +133,9 @@ class HostedGate:
             return await self.reply(send, 200, LOGIN.replace("{error}", "").encode())
         if path == "/_login" and method == "POST":
             origin = headers.get("origin", [""])[0].lower()
-            if not origin_ok(origin, host):
+            if not request_origin_ok(headers, host):
+                referer = headers.get("referer", [""])[0]
+                print(f"Rejected login origin: host={host!r} origin={origin!r} referer_host={urlsplit(referer).hostname if referer else None!r}", flush=True)
                 return await self.reply(send, 403, b"Invalid origin")
             ip = (scope.get("client") or ("unknown",))[0]
             count, start = FAILURES.get(ip, (0, time.monotonic()))
@@ -145,9 +163,9 @@ class HostedGate:
             return await send({"type": "http.response.body", "body": b""})
 
         origin = headers.get("origin", [""])[0].lower()
-        if origin and not origin_ok(origin, host):
+        if origin and origin.lower() != "null" and not origin_ok(origin, host):
             return await self.reply(send, 403, b"Cross-origin request refused")
-        if method in ("POST", "PUT", "PATCH", "DELETE") and not origin_ok(origin, host):
+        if method in ("POST", "PUT", "PATCH", "DELETE") and not request_origin_ok(headers, host):
             return await self.reply(send, 403, b"Missing or invalid request origin")
         if not valid_session(get_cookie(headers)):
             if method in ("GET", "HEAD") and path == "/":
