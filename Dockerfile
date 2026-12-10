@@ -8,7 +8,7 @@ ENV PYTHONUNBUFFERED=1 \
     SELLBIRD_HOME=/data \
     CLAUDE_CONFIG_DIR=/data/.claude
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git bash libatomic1 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git bash libatomic1 util-linux \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt
 RUN git clone --filter=blob:none https://github.com/ethanplusai/sellbird.git /opt/sellbird \
@@ -21,13 +21,15 @@ RUN groupadd --gid 10001 sellbird \
     && mkdir -p /data/data /data/.claude \
     && chown -R sellbird:sellbird /data /opt/sellbird /ms-playwright
 COPY hosted_entrypoint.py /opt/hosted_entrypoint.py
-RUN chown sellbird:sellbird /opt/hosted_entrypoint.py
+COPY entrypoint.sh /opt/entrypoint.sh
+RUN chown sellbird:sellbird /opt/hosted_entrypoint.py && chmod 755 /opt/entrypoint.sh
 USER sellbird
 ENV PATH="/home/sellbird/.local/bin:${PATH}"
 RUN installer="$(mktemp)" \
     && curl -fsSL https://claude.ai/install.sh -o "$installer" \
     && bash "$installer" && rm "$installer"
+USER root
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).read()"
-CMD ["python", "/opt/hosted_entrypoint.py"]
+CMD ["/opt/entrypoint.sh"]
