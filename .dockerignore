@@ -1,0 +1,9 @@
+.git
+__pycache__
+*.py[cod]
+.env
+.env.*
+data
+.venv
+venv
+node_modules
