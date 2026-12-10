@@ -27,7 +27,7 @@ def csrf_signature(payload):
 
 
 def make_csrf():
-    payload = f"{int(time.time())}.{secrets.token_urlsafe(24)}"
+    payload = f"{int(time.time()) + CSRF_TTL}.{secrets.token_urlsafe(24)}"
     return payload + "." + csrf_signature(payload)
 
 
