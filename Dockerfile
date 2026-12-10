@@ -20,6 +20,9 @@ RUN groupadd --gid 10001 sellbird \
     && useradd --create-home --uid 10001 --gid 10001 sellbird \
     && mkdir -p /data/data /data/.claude \
     && chown -R sellbird:sellbird /data /opt/sellbird /ms-playwright
+COPY turkish.js /opt/sellbird/sellbird/web/tr.js
+RUN sed -i 's/<html lang="en">/<html lang="tr">/' /opt/sellbird/sellbird/web/index.html \
+    && sed -i 's#<script src="/static/app.js"></script>#<script src="/static/tr.js"></script>\n<script src="/static/app.js"></script>#' /opt/sellbird/sellbird/web/index.html
 COPY hosted_entrypoint.py /opt/hosted_entrypoint.py
 COPY entrypoint.sh /opt/entrypoint.sh
 RUN chown sellbird:sellbird /opt/hosted_entrypoint.py && chmod 755 /opt/entrypoint.sh
