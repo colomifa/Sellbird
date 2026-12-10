@@ -2,12 +2,14 @@
 import hashlib
 import hmac
 import os
+import secrets
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 COOKIE = "__Host-sellbird_session"
 TTL = 12 * 60 * 60
+CSRF_TTL = 10 * 60
 PASSWORD = os.environ.get("SELLBIRD_WEB_PASSWORD", "")
 SECRET = os.environ.get("SELLBIRD_SESSION_SECRET", "").encode()
 if len(PASSWORD.encode()) < 14 or len(SECRET) < 32:
@@ -17,7 +19,26 @@ if os.environ.get("RAILWAY_PUBLIC_DOMAIN"):
     ALLOWED.add(os.environ["RAILWAY_PUBLIC_DOMAIN"].strip().lower())
 FAILURES = {}
 
-LOGIN = """<!doctype html><html lang=tr><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=referrer content=no-referrer><title>Sellbird giriş</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6f8;color:#18212b;font:15px system-ui;padding:24px}.card{width:min(100%,390px);background:white;border:1px solid #e3e7eb;border-radius:16px;padding:30px;box-shadow:0 12px 40px #17202a12}h1{margin:0 0 8px;font-size:24px}p{color:#65717e;line-height:1.5;margin:0 0 24px}label{display:block;font-weight:600;font-size:13px;margin-bottom:8px}input{width:100%;padding:13px;border:1px solid #cfd5dc;border-radius:9px;font:inherit;margin-bottom:16px}button{width:100%;padding:13px;border:0;border-radius:9px;background:#17202a;color:white;font:600 15px system-ui}.error{color:#b42318;margin:-4px 0 14px}</style><body><main class=card><h1>Sellbird</h1><p>Devam etmek için erişim parolanızı girin.</p>{error}<form method=post action=/_login><label for=password>Erişim parolası</label><input id=password name=password type=password autocomplete=current-password required autofocus><button>Giriş yap</button></form></main></body></html>"""
+LOGIN = """<!doctype html><html lang=tr><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=referrer content=no-referrer><title>Sellbird giriş</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6f8;color:#18212b;font:15px system-ui;padding:24px}.card{width:min(100%,390px);background:white;border:1px solid #e3e7eb;border-radius:16px;padding:30px;box-shadow:0 12px 40px #17202a12}h1{margin:0 0 8px;font-size:24px}p{color:#65717e;line-height:1.5;margin:0 0 24px}label{display:block;font-weight:600;font-size:13px;margin-bottom:8px}input{width:100%;padding:13px;border:1px solid #cfd5dc;border-radius:9px;font:inherit;margin-bottom:16px}button{width:100%;padding:13px;border:0;border-radius:9px;background:#17202a;color:white;font:600 15px system-ui}.error{color:#b42318;margin:-4px 0 14px}</style><body><main class=card><h1>Sellbird</h1><p>Devam etmek için erişim parolanızı girin.</p>{error}<form method=post action=/_login><input type=hidden name=csrf value="{csrf}"><label for=password>Erişim parolası</label><input id=password name=password type=password autocomplete=current-password required autofocus><button>Giriş yap</button></form></main></body></html>"""
+
+
+def csrf_signature(payload):
+    return hmac.new(SECRET, ("sellbird:csrf:" + payload).encode(), hashlib.sha256).hexdigest()
+
+
+def make_csrf():
+    payload = f"{int(time.time())}.{secrets.token_urlsafe(24)}"
+    return payload + "." + csrf_signature(payload)
+
+
+def valid_csrf(value):
+    try:
+        expiry, nonce, supplied = value.split(".", 2)
+        expiry = int(expiry)
+        payload = f"{expiry}.{nonce}"
+        return int(time.time()) <= expiry <= int(time.time()) + CSRF_TTL and hmac.compare_digest(supplied, csrf_signature(payload))
+    except (ValueError, TypeError):
+        return False
 
 
 def signature(expiry):
@@ -130,13 +151,8 @@ class HostedGate:
         if not host_ok(host_header):
             return await self.reply(send, 400, b"Invalid host")
         if path == "/_login" and method == "GET":
-            return await self.reply(send, 200, LOGIN.replace("{error}", "").encode())
+            return await self.reply(send, 200, LOGIN.replace("{error}", "").replace("{csrf}", make_csrf()).encode())
         if path == "/_login" and method == "POST":
-            origin = headers.get("origin", [""])[0].lower()
-            if not request_origin_ok(headers, host):
-                referer = headers.get("referer", [""])[0]
-                print(f"Rejected login origin: host={host!r} origin={origin!r} referer_host={urlsplit(referer).hostname if referer else None!r}", flush=True)
-                return await self.reply(send, 403, b"Invalid origin")
             ip = (scope.get("client") or ("unknown",))[0]
             count, start = FAILURES.get(ip, (0, time.monotonic()))
             if time.monotonic() - start > 600:
@@ -147,9 +163,14 @@ class HostedGate:
                 raw = await self.read_body(receive)
                 if not headers.get("content-type", [""])[0].lower().startswith("application/x-www-form-urlencoded"):
                     raise ValueError()
-                supplied = parse_qs(raw.decode(), keep_blank_values=True).get("password", [""])[0]
+                form = parse_qs(raw.decode(), keep_blank_values=True)
+                supplied = form.get("password", [""])[0]
+                csrf = form.get("csrf", [""])[0]
             except (ValueError, UnicodeDecodeError):
                 supplied = ""
+            origin = headers.get("origin", [""])[0].strip().lower()
+            if (origin and origin != "null" and not origin_ok(origin, host)) or not valid_csrf(csrf):
+                return await self.reply(send, 403, b"Invalid login request")
             if not hmac.compare_digest(supplied.encode(), PASSWORD.encode()):
                 FAILURES[ip] = (count + 1, start)
                 return await self.reply(send, 401, LOGIN.replace("{error}", "<div class=error>Parola hatalı.</div>").encode())
